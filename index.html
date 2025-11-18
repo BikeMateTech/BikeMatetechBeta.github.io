@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BikeMate - 智能骑行助手</title>
+    <!-- 使用更兼容的API加载方式 -->
+    <script src="assets/js/init-amap.js" defer></script>
+    <script src="https://webapi.amap.com/ui/1.1/main.js" defer crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
+    <link rel="stylesheet" href="assets/css/bike.css">
+</head>
+<body>
+    <!-- 性能调试与低运动模式控制（仅开发/高级用户可见） -->
+    <div id="perf-panel" class="perf-panel hidden" aria-hidden="true">
+        <div class="perf-header">
+            <span>Performance</span>
+            <button type="button" class="perf-close" onclick="togglePerfPanel(false)">
+                <i class="fas fa-xmark"></i>
+            </button>
+        </div>
+        <div class="perf-body">
+            <div class="perf-row">
+                <span>FPS</span>
+                <span id="perf-fps">--</span>
+            </div>
+            <div class="perf-row">
+                <span>Frame Time</span>
+                <span id="perf-frame">-- ms</span>
+            </div>
+            <div class="perf-row">
+                <span>Low Motion</span>
+                <label class="switch small">
+                    <input type="checkbox" id="low-motion-toggle" onchange="toggleLowMotion(this.checked)">
+                    <span class="slider"></span>
+                </label>
+            </div>
+        </div>
+    </div>
+
+    <button id="perf-toggle-btn" class="perf-toggle-btn" type="button" onclick="togglePerfPanel()" aria-label="切换性能面板">
+        <i class="fas fa-gauge-high"></i>
+    </button>
+
+    <div class="nav top">
+        <h1>BikeMate</h1>
+        <div class="nav-icons">
+            <i class="fas fa-bell" onclick="showDevNotice('通知功能')"></i>
+            <i class="fas fa-user" onclick="navigateTo('user-page')"></i>
+        </div>
+    </div>
+
+    <div class="container">
+        <!-- API状态显示 -->
+        <div class="api-status" id="api-status">
+            <i class="fas fa-spinner fa-spin"></i> 正在加载高德地图API...
+        </div>
+
+        <!-- 登录页面 -->
+        <div id="login-page" class="page active">
+            <div class="card">
+                <h2 class="card-title">欢迎回来</h2>
+                <p style="margin-bottom: 20px; color: var(--text-secondary);">登录您的账户</p>
+                <div class="form-group">
+                    <label for="account">邮箱</label>
+                    <input type="email" id="account" class="form-control" placeholder="输入您的邮箱">
+                    <div class="error-message" id="account-error">请输入有效的邮箱</div>
+                </div>
+                <div class="form-group">
+                    <label for="password">密码</label>
+                    <input type="password" id="password" class="form-control" placeholder="输入您的密码">
+                    <div class="error-message" id="password-error">密码至少6个字符</div>
+                </div>
+                <button class="btn btn-primary" onclick="handleLogin()">登录</button>
+            </div>
+        </div>
+
+        <!-- 骑行记录页面 -->
+        <div id="record-page" class="page">
+            <div class="record-hero">
+                <h2>当前骑行</h2>
+                <p>追踪您的骑行旅程</p>
+                <div class="live-indicator">
+                    <div class="live-dot"></div>
+                    <span>实时追踪</span>
+                </div>
+                <div class="tracking-badges">
+                    <div class="tracking-badge live" id="badge-live">
+                        <i class="fas fa-signal"></i>
+                        实时记录中
+                    </div>
+                    <div class="tracking-badge paused hidden" id="badge-paused">
+                        <i class="fas fa-pause"></i>
+                        已暂停
+                    </div>
+                    <div class="tracking-badge paused" id="badge-autopause">
+                        <i class="fas fa-car-side"></i>
+                        自动暂停启用
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h2 class="card-title">骑行地图</h2>
+                <div class="map-container" id="record-map">
+                    <div class="map-placeholder" id="record-map-placeholder">
+                        <div class="map-loading-spinner"></div>
+                        <div class="map-loading-text">正在加载高德地图...</div>
+                    </div>
+                    <div class="live-tag">实时追踪</div>
+                </div>
+                <!-- 调试信息 -->
+                <div class="debug-info" id="map-debug-info" style="display: none;">
+                    <h4>地图调试信息</h4>
+                    <p id="debug-status">状态: 检查中...</p>
+                    <p id="debug-api">API: 检查中...</p>
+                    <p id="debug-key">密钥: 已通过服务器配置加载</p>
+                    <p id="map-status">地图状态: 等待API加载</p>
+                </div>
+                <button class="btn btn-secondary" style="margin-top: 10px;" onclick="toggleDebugInfo()">
+                    <i class="fas fa-bug"></i> 显示调试信息
+                </button>
+                <button class="btn btn-secondary" style="margin-top: 10px;" onclick="forceLoadMap()">
+                    <i class="fas fa-redo"></i> 强制加载地图
+                </button>
+                <button class="btn btn-primary" id="simulate-route-btn" style="margin-top: 10px;">
+                    <i class="fas fa-route"></i> 生成模拟路线
+                </button>
+            </div>
+            
+            <div class="metrics-section">
+                <div class="metrics-header">
+                    <div class="metrics-header-left">
+                        <h3 class="metrics-title">实时数据</h3>
+                        <div class="sync-status" id="sync-status">
+                            <i class="fas fa-circle-notch fa-spin"></i>
+                            <span>同步中</span>
+                        </div>
+                    </div>
+                    <span class="metrics-time" id="current-time">--:--:--</span>
+                </div>
+                <div class="metrics-grid">
+                    <div class="metric-card enhanced" data-metric="time">
+                        <div class="metric-icon-wrapper">
+                            <div class="metric-icon"><i class="fas fa-clock"></i></div>
+                        </div>
+                        <div class="metric-content">
+                            <div class="metric-value" id="time-value">0:00:00</div>
+                            <div class="metric-label">骑行时间</div>
+                            <div class="metric-trend" id="time-trend"></div>
+                        </div>
+                    </div>
+                    <div class="metric-card enhanced" data-metric="speed">
+                        <div class="metric-icon-wrapper">
+                            <div class="metric-icon"><i class="fas fa-tachometer-alt"></i></div>
+                        </div>
+                        <div class="metric-content">
+                            <div class="metric-value" id="speed-value">0.0</div>
+                            <div class="metric-label">速度 (km/h)</div>
+                            <div class="metric-trend" id="speed-trend">
+                                <i class="fas fa-minus"></i> <span>--</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="metric-card enhanced" data-metric="distance">
+                        <div class="metric-icon-wrapper">
+                            <div class="metric-icon"><i class="fas fa-road"></i></div>
+                        </div>
+                        <div class="metric-content">
+                            <div class="metric-value" id="distance-value">0.0</div>
+                            <div class="metric-label">距离 (km)</div>
+                            <div class="metric-trend" id="distance-trend">
+                                <i class="fas fa-plus"></i> <span>+0.0</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="metric-card enhanced" data-metric="calories">
+                        <div class="metric-icon-wrapper">
+                            <div class="metric-icon"><i class="fas fa-fire"></i></div>
+                        </div>
+                        <div class="metric-content">
+                            <div class="metric-value" id="calories-value">0</div>
+                            <div class="metric-label">卡路里</div>
+                            <div class="metric-trend" id="calories-trend">
+                                <i class="fas fa-plus"></i> <span>+0</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <!-- 数据摘要条 -->
+                <div class="data-summary" id="data-summary">
+                    <div class="summary-item">
+                        <span class="summary-label">平均速度</span>
+                        <span class="summary-value" id="avg-speed">0.0 km/h</span>
+                    </div>
+                    <div class="summary-item">
+                        <span class="summary-label">最高速度</span>
+                        <span class="summary-value" id="max-speed">0.0 km/h</span>
+                    </div>
+                    <div class="summary-item">
+                        <span class="summary-label">配速</span>
+                        <span class="summary-value" id="pace">--:--/km</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="action-section">
+                <button class="btn btn-primary" id="tracking-btn" onclick="toggleTracking()">
+                    <i class="fas fa-play" id="tracking-icon"></i>
+                    <span id="tracking-text">开始骑行</span>
+                </button>
+            </div>
+
+            <div class="card missions-card">
+                <div class="mission-header">
+                    <h3 class="card-title">今日任务</h3>
+                    <span class="mission-xp" id="mission-xp">+0 XP</span>
+                </div>
+                <div id="mission-list" class="mission-list"></div>
+            </div>
+            
+            <div class="chart-section">
+                <div class="card">
+                    <div class="chart-header">
+                        <h3 class="chart-title">骑行统计</h3>
+                        <div class="chart-period">
+                            <button class="period-btn active" onclick="changeChartPeriod('week', this)">周</button>
+                            <button class="period-btn" onclick="changeChartPeriod('month', this)">月</button>
+                            <button class="period-btn" onclick="changeChartPeriod('year', this)">年</button>
+                        </div>
+                    </div>
+                    <div class="chart-container">
+                        <canvas id="ride-chart"></canvas>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="recent-section">
+                <div class="card">
+                    <div class="recent-header">
+                        <h3 class="recent-title">最近活动</h3>
+                        <a href="#" class="view-all-btn" onclick="showDevNotice('历史记录功能')">查看全部</a>
+                    </div>
+                    <div class="activity-item">
+                        <div class="activity-icon ride">
+                            <i class="fas fa-bicycle"></i>
+                        </div>
+                        <div class="activity-info">
+                            <div class="activity-name">晨间骑行</div>
+                            <div class="activity-details">12.5km · 45分钟 · 280卡路里</div>
+                        </div>
+                        <div class="activity-time">昨天</div>
+                    </div>
+                    <div class="activity-item">
+                        <div class="activity-icon commute">
+                            <i class="fas fa-route"></i>
+                        </div>
+                        <div class="activity-info">
+                            <div class="activity-name">城市通勤</div>
+                            <div class="activity-details">8.2km · 30分钟 · 185卡路里</div>
+                        </div>
+                        <div class="activity-time">2天前</div>
+                    </div>
+                    <div class="activity-item">
+                        <div class="activity-icon ride">
+                            <i class="fas fa-mountain"></i>
+                        </div>
+                        <div class="activity-info">
+                            <div class="activity-name">周末冒险</div>
+                            <div class="activity-details">25.8km · 1小时15分钟 · 520卡路里</div>
+                        </div>
+                        <div class="activity-time">3天前</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 位置页面 -->
+        <div id="location-page" class="page">
+            <div class="card">
+                <h2 class="card-title"><i class="fas fa-map-marker-alt"></i> 当前位置</h2>
+                <div class="map-container" id="location-map">
+                    <div class="map-placeholder" id="location-map-placeholder">
+                        <div class="map-loading-spinner"></div>
+                        <div class="map-loading-text">正在加载位置信息...</div>
+                    </div>
+                </div>
+                <div style="color: var(--text-secondary);">西交利物浦大学太仓校区</div>
+                <div style="color: var(--text-secondary); margin-top: 4px;">海拔: 120米, GPS精度: 3米</div>
+                <div style="color: var(--text-secondary); margin-top: 4px;" id="last-updated">最后更新: 2分钟前</div>
+            </div>
+
+            <div class="card insights-card" id="weather-card">
+                <div class="insights-header">
+                    <h3 class="card-title">天气预报</h3>
+                    <div class="weather-actions">
+                        <span class="weather-updated" id="weather-updated">--</span>
+                        <button class="pill-btn" onclick="refreshWeatherForecast()">
+                            <i class="fas fa-sync"></i> 刷新
+                        </button>
+                    </div>
+                </div>
+                <!-- 四宫格天气信息 -->
+                <div class="weather-grid-4">
+                    <div class="weather-grid-item">
+                        <div class="weather-label">城市</div>
+                        <div class="weather-value" id="weather-city">--</div>
+                    </div>
+                    <div class="weather-grid-item">
+                        <div class="weather-label">白天/夜间</div>
+                        <div class="weather-value" id="weather-desc">--</div>
+                    </div>
+                    <div class="weather-grid-item">
+                        <div class="weather-label">温度区间</div>
+                        <div class="weather-value" id="weather-temp">--℃</div>
+                    </div>
+                    <div class="weather-grid-item">
+                        <div class="weather-label">风向风力</div>
+                        <div class="weather-value" id="weather-wind">--</div>
+                    </div>
+                </div>
+                <!-- 已移除7天预报格子 -->
+                <div class="insight-footer" id="insight-recommendation">--</div>
+            </div>
+
+            <div class="card">
+                <h2 class="card-title"><i class="fas fa-tools"></i> 附近设施</h2>
+                <div class="facility-tabs">
+                    <div class="facility-tab active" onclick="filterFacilities('all')">全部</div>
+                    <div class="facility-tab" onclick="filterFacilities('restaurant')">餐厅</div>
+                    <div class="facility-tab" onclick="filterFacilities('store')">商店</div>
+                    <div class="facility-tab" onclick="filterFacilities('repair')">维修点</div>
+                    <div class="facility-tab" onclick="filterFacilities('charging')">充电区</div>
+                </div>
+                <div class="facility-quick-actions">
+                    <div class="quick-action" data-action="nearest" onclick="setFacilityQuickFilter('nearest')">
+                        <i class="fas fa-location-arrow"></i> 最近
+                    </div>
+                    <div class="quick-action" data-action="open" onclick="setFacilityQuickFilter('open')">
+                        <i class="fas fa-door-open"></i> 营业中
+                    </div>
+                </div>
+                <div class="facility-list" id="facility-list"></div>
+            </div>
+        </div>
+
+        <!-- 车辆信息页面 -->
+        <div id="bike-page" class="page">
+            <div class="bike-showcase">
+                <div class="bike-hero">
+                    <div class="bike-info-overlay">
+                        <div class="bike-name">Alex的电动车</div>
+                        <div class="bike-model">性能混合型</div>
+                        <div class="battery-status-compact">
+                            <i class="fas fa-battery-full"></i>
+                            <span id="bike-battery-percent">85%</span>
+                        </div>
+                    </div>
+                    <div class="bike-render">
+                        <i class="fas fa-bicycle"></i>
+                    </div>
+                    <div class="bike-lock-badge" id="bike-lock-status">
+                        <i class="fas fa-lock"></i>
+                        <span>已上锁</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bike-details">
+                <h2 class="card-title">车辆信息</h2>
+                <div class="details-grid">
+                    <div class="detail-item">
+                        <div class="detail-label">里程表</div>
+                        <div class="detail-value">2,345 公里</div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-label">上次保养</div>
+                        <div class="detail-value">2025-10-15</div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-label">电压</div>
+                        <div class="detail-value">48V</div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-label">健康度</div>
+                        <div class="detail-value">92%</div>
+                    </div>
+                </div>
+
+                <div class="bike-features">
+                    <div class="feature-badge">
+                        <i class="fas fa-bolt"></i>
+                        电动
+                    </div>
+                    <div class="feature-badge">
+                        <i class="fas fa-shield-alt"></i>
+                        智能锁
+                    </div>
+                    <div class="feature-badge">
+                        <i class="fas fa-satellite-dish"></i>
+                        GPS追踪
+                    </div>
+                </div>
+            </div>
+
+            <div class="maintenance-alert">
+                <div class="maintenance-header">
+                    <div class="maintenance-icon">
+                        <i class="fas fa-wrench"></i>
+                    </div>
+                    <div class="maintenance-title">保养提醒</div>
+                </div>
+                <div class="maintenance-content">
+                    <p style="margin-bottom: 12px;">您的车辆即将需要保养</p>
+                    <div class="maintenance-stats">
+                        <div>
+                            <div style="font-size: 14px; opacity: 0.9;">下次保养距离</div>
+                            <div class="maintenance-distance">155 公里</div>
+                        </div>
+                        <div class="maintenance-time">约2周</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="action-buttons">
+                <button class="action-btn primary" onclick="showDevNotice('预约保养功能')">
+                    <i class="fas fa-calendar-check"></i>
+                    预约保养
+                </button>
+                <button class="action-btn secondary" onclick="showDevNotice('保养历史功能')">
+                    <i class="fas fa-history"></i>
+                    保养历史
+                </button>
+                <button class="action-btn secondary" onclick="showDevNotice('车辆设置功能')">
+                    <i class="fas fa-cog"></i>
+                    设置
+                </button>
+                <button class="action-btn secondary" onclick="showDevNotice('分享车辆功能')">
+                    <i class="fas fa-share-alt"></i>
+                    分享车辆
+                </button>
+            </div>
+        </div>
+
+        <!-- 用户中心页面 -->
+        <div id="user-page" class="page">
+            <div class="card">
+                <h2 class="card-title">个人资料</h2>
+                <div class="user-header">
+                    <div class="avatar" onclick="showAvatarModal()">
+                        <i class="fas fa-user"></i>
+                    </div>
+                    <div class="user-info">
+                        <div class="user-name" id="display-name">Alex Johnson</div>
+                        <div style="color: var(--text-secondary);">alex.johnson@example.com</div>
+                    </div>
+                </div>
+                
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-value">156</div>
+                        <div class="stat-label">总骑行次数</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">2,456 公里</div>
+                        <div class="stat-label">总距离</div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="card goal-card">
+                <!-- Goal Header with Enhanced Visual Hierarchy -->
+                <div class="goal-header">
+                    <div class="goal-header-content">
+                        <div class="goal-icon-wrapper">
+                            <i class="fas fa-bullseye"></i>
+                        </div>
+                        <div class="goal-title-section">
+                            <h3 class="goal-title">每周骑行目标</h3>
+                            <p class="goal-subtitle" id="goal-target-text">本周目标 120 km</p>
+                        </div>
+                    </div>
+                    <div class="goal-streak-badge" id="goal-streak-text">
+                        <div class="streak-flame">
+                            <i class="fas fa-fire"></i>
+                        </div>
+                        <div class="streak-info">
+                            <span class="streak-number">3</span>
+                            <span class="streak-label">天连续</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Main Goal Display Area -->
+                <div class="goal-body">
+                    <!-- Enhanced Progress Ring with Animation -->
+                    <div class="goal-ring-container" aria-hidden="true">
+                        <svg class="goal-ring-svg" viewBox="0 0 160 160">
+                            <defs>
+                                <linearGradient id="goalGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" style="stop-color:#8B5CF6;stop-opacity:1" />
+                                    <stop offset="50%" style="stop-color:#06B6D4;stop-opacity:1" />
+                                    <stop offset="100%" style="stop-color:#10B981;stop-opacity:1" />
+                                </linearGradient>
+                                <filter id="glow">
+                                    <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+                                    <feMerge>
+                                        <feMergeNode in="coloredBlur"/>
+                                        <feMergeNode in="SourceGraphic"/>
+                                    </feMerge>
+                                </filter>
+                            </defs>
+                            <!-- Background Circle -->
+                            <circle cx="80" cy="80" r="70" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="12"/>
+                            <!-- Progress Circle -->
+                            <circle id="goal-progress-circle" cx="80" cy="80" r="70" fill="none" 
+                                    stroke="url(#goalGradient)" stroke-width="12" 
+                                    stroke-linecap="round" 
+                                    stroke-dasharray="439.8" 
+                                    stroke-dashoffset="439.8"
+                                    transform="rotate(-90 80 80)"
+                                    filter="url(#glow)"
+                                    style="transition: stroke-dashoffset 0.6s cubic-bezier(0.4, 0, 0.2, 1);"/>
+                        </svg>
+                        <div class="goal-ring-center">
+                            <div class="goal-progress-percent" id="goal-progress-text">0%</div>
+                            <div class="goal-progress-label">完成进度</div>
+                            <div class="goal-progress-km" id="goal-progress-km-text">0 km</div>
+                        </div>
+                        <!-- Celebration Particles (hidden by default) -->
+                        <div class="goal-celebration" id="goal-celebration"></div>
+                    </div>
+
+                    <!-- Enhanced Stats Grid -->
+                    <div class="goal-stats-grid">
+                        <div class="goal-stat-card goal-stat-completed">
+                            <div class="stat-icon">
+                                <i class="fas fa-check-circle"></i>
+                            </div>
+                            <div class="stat-content">
+                                <span class="stat-label">已完成</span>
+                                <strong class="stat-value" id="goal-complete-text">0 km</strong>
+                            </div>
+                        </div>
+                        <div class="goal-stat-card goal-stat-remaining">
+                            <div class="stat-icon">
+                                <i class="fas fa-route"></i>
+                            </div>
+                            <div class="stat-content">
+                                <span class="stat-label">还需骑行</span>
+                                <strong class="stat-value" id="goal-remaining-text">0 km</strong>
+                            </div>
+                        </div>
+                        <div class="goal-stat-card goal-stat-average">
+                            <div class="stat-icon">
+                                <i class="fas fa-calendar-day"></i>
+                            </div>
+                            <div class="stat-content">
+                                <span class="stat-label">日均里程</span>
+                                <strong class="stat-value" id="goal-average-text">0 km</strong>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Achievement Milestones -->
+                <div class="goal-milestones" id="goal-milestones">
+                    <div class="milestone-item" data-milestone="25">
+                        <div class="milestone-icon">
+                            <i class="fas fa-star"></i>
+                        </div>
+                        <span>25%</span>
+                    </div>
+                    <div class="milestone-item" data-milestone="50">
+                        <div class="milestone-icon">
+                            <i class="fas fa-medal"></i>
+                        </div>
+                        <span>50%</span>
+                    </div>
+                    <div class="milestone-item" data-milestone="75">
+                        <div class="milestone-icon">
+                            <i class="fas fa-trophy"></i>
+                        </div>
+                        <span>75%</span>
+                    </div>
+                    <div class="milestone-item milestone-complete" data-milestone="100">
+                        <div class="milestone-icon">
+                            <i class="fas fa-crown"></i>
+                        </div>
+                        <span>100%</span>
+                    </div>
+                </div>
+
+                <!-- Motivational Message -->
+                <div class="goal-motivation" id="goal-motivation">
+                    <i class="fas fa-lightbulb"></i>
+                    <p id="goal-motivation-text">开始骑行，向着目标前进！</p>
+                </div>
+
+                <!-- Goal Slider with Visual Feedback -->
+                <div class="goal-slider-section">
+                    <div class="goal-slider-header">
+                        <label for="goal-slider" class="goal-slider-label">
+                            <i class="fas fa-sliders-h"></i>
+                            调整每周目标
+                        </label>
+                        <span class="goal-slider-value" id="goal-slider-display">120 km</span>
+                    </div>
+                    <div class="goal-slider-wrapper">
+                        <input type="range" id="goal-slider" min="40" max="300" step="10" 
+                               value="120" 
+                               aria-label="设置每周骑行目标"
+                               data-optimized="true">
+                        <div class="goal-slider-track"></div>
+                        <div class="goal-slider-markers">
+                            <span>40km</span>
+                            <span>170km</span>
+                            <span>300km</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="card">
+                <h2 class="card-title">关于您</h2>
+                <div class="setting-item">
+                    <span>年龄</span>
+                    <span class="editable-field" onclick="editField('age', this)">24</span>
+                </div>
+                <div class="setting-item">
+                    <span>性别</span>
+                    <span class="editable-field" onclick="editField('gender', this)">男</span>
+                </div>
+                <div class="setting-item">
+                    <span>身高</span>
+                    <span class="editable-field" onclick="editField('height', this)">175cm</span>
+                </div>
+                <div class="setting-item">
+                    <span>体重</span>
+                    <span class="editable-field" onclick="editField('weight', this)">68kg</span>
+                </div>
+            </div>
+            
+            <div class="card">
+                <h2 class="card-title">隐私控制</h2>
+                <div class="setting-item">
+                    <div>
+                        <div style="font-size: 16px; font-weight: 500; margin-bottom: 4px;">数据收集</div>
+                        <div style="font-size: 13px; color: var(--text-secondary);">允许应用收集您的数据</div>
+                    </div>
+                    <label class="switch">
+                        <input type="checkbox" checked>
+                        <span class="slider"></span>
+                    </label>
+                </div>
+                <div class="setting-item">
+                    <div>
+                        <div style="font-size: 16px; font-weight: 500; margin-bottom: 4px;">通知</div>
+                        <div style="font-size: 13px; color: var(--text-secondary);">允许应用发送通知</div>
+                    </div>
+                    <label class="switch">
+                        <input type="checkbox" checked>
+                        <span class="slider"></span>
+                    </label>
+                </div>
+            </div>
+            
+            <button class="btn btn-danger" onclick="handleLogout()">退出登录</button>
+        </div>
+    </div>
+
+    <button id="sos-button" class="sos-button hidden" onclick="triggerSOS()">
+        <i class="fas fa-bullhorn"></i>
+        SOS分享
+        <span class="sos-badge">3秒</span>
+    </button>
+
+    <!-- 底部导航 -->
+    <div class="nav bottom">
+        <a href="#" class="nav-item" onclick="navigateTo('record-page')">
+            <i class="fas fa-route"></i>
+            <span>记录</span>
+        </a>
+        <a href="#" class="nav-item" onclick="navigateTo('location-page')">
+            <i class="fas fa-map"></i>
+            <span>位置</span>
+        </a>
+        <a href="#" class="nav-item" onclick="navigateTo('user-page')">
+            <i class="fas fa-user"></i>
+            <span>用户</span>
+        </a>
+        <a href="#" class="nav-item" onclick="navigateTo('bike-page')">
+            <i class="fas fa-motorcycle"></i>
+            <span>车辆</span>
+        </a>
+    </div>
+
+    <!-- 模态框 -->
+    <div id="modal" class="modal">
+        <div class="modal-content">
+            <h2 class="modal-title" id="modal-title">标题</h2>
+            <div id="modal-body"></div>
+            <div class="modal-actions">
+                <button class="btn btn-secondary" onclick="closeModal()">取消</button>
+                <button class="btn btn-primary" id="modal-save">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 通知 -->
+    <div id="notification" class="notification"></div>
+
+    <!-- 开发中提示 -->
+    <div id="dev-overlay" class="dev-overlay"></div>
+    <div id="dev-notice" class="dev-notice">
+        <div class="dev-notice-icon">
+            <i class="fas fa-tools"></i>
+        </div>
+        <div class="dev-notice-title">功能开发中</div>
+        <div class="dev-notice-text" id="dev-notice-text">
+            此功能正在开发中，敬请期待！
+        </div>
+        <button class="dev-notice-btn" onclick="closeDevNotice()">知道了</button>
+    </div>
+
+    <!-- 新手引导 -->
+    <div id="tour-overlay" class="tour-overlay">
+        <div class="tour-card">
+            <h3 id="tour-title">快速上手</h3>
+            <p id="tour-body">我们将引导您熟悉BikeMate的关键功能。</p>
+            <div class="tour-steps" id="tour-steps"></div>
+            <div class="tour-actions">
+                <button class="btn btn-secondary" onclick="skipTour()">跳过</button>
+                <button class="btn btn-primary" id="tour-next-btn" onclick="nextTourStep()">下一步</button>
+            </div>
+        </div>
+    </div>
+    <script src="assets/js/app.js" defer></script>
+</body>
